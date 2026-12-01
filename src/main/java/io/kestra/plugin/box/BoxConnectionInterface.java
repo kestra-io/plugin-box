@@ -49,7 +49,8 @@ public interface BoxConnectionInterface {
             return client;
         }
 
-        // BoxClient.withProxy retries a 407 forever on bad credentials, so the OkHttp client is built here instead
+        // BoxClient.withProxy retries a 407 forever on bad credentials, so the OkHttp client is built here instead.
+        // Once https://github.com/box/box-java-sdk/issues/2126 is fixed, go back to BoxClient.withProxy and drop the okhttp compileOnly dependency.
         var defaultSession = client.getNetworkSession();
         var session = defaultSession.withNetworkClient(new BoxNetworkClient(httpClient(defaultSession, rProxy.get())));
         return new BoxClient.Builder(auth).networkSession(session).build();
