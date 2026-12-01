@@ -50,20 +50,18 @@ import lombok.experimental.SuperBuilder;
 
                 tasks:
                   - id: generate
-                    type: io.kestra.plugin.core.storage.LocalFiles
-                    inputs:
-                      report.csv: |
-                        id,name
-                        1,example
-                    outputs:
-                      - report.csv
+                    type: io.kestra.plugin.core.storage.Write
+                    extension: .csv
+                    content: |
+                      id,name
+                      1,example
 
                   - id: upload
                     type: io.kestra.plugin.box.files.Upload
                     clientId: "{{ secret('BOX_CLIENT_ID') }}"
                     clientSecret: "{{ secret('BOX_CLIENT_SECRET') }}"
                     enterpriseId: "{{ secret('BOX_ENTERPRISE_ID') }}"
-                    from: "{{ outputs.generate.uris['report.csv'] }}"
+                    from: "{{ outputs.generate.uri }}"
                     folderId: "0"
                     name: report.csv
                 """
@@ -77,13 +75,11 @@ import lombok.experimental.SuperBuilder;
 
                 tasks:
                   - id: generate
-                    type: io.kestra.plugin.core.storage.LocalFiles
-                    inputs:
-                      report.csv: |
-                        id,name
-                        1,example
-                    outputs:
-                      - report.csv
+                    type: io.kestra.plugin.core.storage.Write
+                    extension: .csv
+                    content: |
+                      id,name
+                      1,example
 
                   - id: upload
                     type: io.kestra.plugin.box.files.Upload
@@ -96,7 +92,7 @@ import lombok.experimental.SuperBuilder;
                       port: 3128
                       username: kestra
                       password: "{{ secret('PROXY_PASSWORD') }}"
-                    from: "{{ outputs.generate.uris['report.csv'] }}"
+                    from: "{{ outputs.generate.uri }}"
                     folderId: "0"
                     name: report.csv
                 """

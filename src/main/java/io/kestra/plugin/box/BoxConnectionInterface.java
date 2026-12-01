@@ -8,6 +8,7 @@ import com.box.sdkgen.box.jwtauth.JWTConfig;
 import com.box.sdkgen.client.BoxClient;
 import com.box.sdkgen.networking.auth.Authentication;
 import com.box.sdkgen.networking.boxnetworkclient.BoxNetworkClient;
+import com.box.sdkgen.networking.network.NetworkSession;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -49,15 +50,21 @@ public interface BoxConnectionInterface {
         }
 
         // BoxClient.withProxy retries a 407 forever on bad credentials, so the OkHttp client is built here instead
-        var session = client.getNetworkSession().withNetworkClient(new BoxNetworkClient(httpClient(rProxy.get())));
+        var defaultSession = client.getNetworkSession();
+        var session = defaultSession.withNetworkClient(new BoxNetworkClient(httpClient(defaultSession, rProxy.get())));
         return new BoxClient.Builder(auth).networkSession(session).build();
     }
 
     record ProxySettings(String host, int port, String username, String password) {
+        @Override
+        public String toString() {
+            return "ProxySettings[host=" + host + ", port=" + port + ", username=" + username + ", password=" + (password == null ? null : "****") + "]";
+        }
     }
 
-    private static OkHttpClient httpClient(ProxySettings proxy) {
-        var builder = new BoxNetworkClient().getHttpClient().newBuilder()
+    private static OkHttpClient httpClient(NetworkSession session, ProxySettings proxy) {
+        // start from the session's own client to keep the SDK timeouts (read 60 s, call 6 h)
+        var builder = ((BoxNetworkClient) session.getNetworkClient()).getHttpClient().newBuilder()
             .proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())))
             .addInterceptor(chain -> {
                 try {
@@ -104,7 +111,7 @@ public interface BoxConnectionInterface {
             .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
 
         var rUsername = runContext.render(proxy.getUsername()).as(String.class).filter(u -> !u.isBlank());
-        var rPassword = runContext.render(proxy.getPassword()).as(String.class);
+        var rPassword = runContext.render(proxy.getPassword()).as(String.class).filter(p -> !p.isBlank());
         var withAuth = rUsername.isPresent() && rPassword.isPresent();
         return Optional.of(new ProxySettings(
             rAddress.get(),
