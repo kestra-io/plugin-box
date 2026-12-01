@@ -63,7 +63,7 @@ public interface BoxConnectionInterface {
     }
 
     private static OkHttpClient httpClient(NetworkSession session, ProxySettings proxy) {
-        // start from the session's own client to keep the SDK timeouts (read 60 s, call 6 h)
+        // built from the session's own OkHttp client, so it inherits exactly the direct client's timeouts
         var builder = ((BoxNetworkClient) session.getNetworkClient()).getHttpClient().newBuilder()
             .proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())))
             .addInterceptor(chain -> {

@@ -90,7 +90,7 @@ class BoxConnectionTest {
     @Test
     @Timeout(60)
     void emptyAddressMeansNoProxy() throws Exception {
-        try (var proxyServer = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass"); var origin = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass")) {
+        try (var proxyServer = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass"); var origin = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass", true)) {
             var proxy = ProxyConfiguration.builder().type(Property.ofValue(Proxy.Type.HTTP)).address(Property.ofValue("")).port(Property.ofValue(proxyServer.port())).build();
             var task = task().developerToken(Property.ofValue("token")).proxy(proxy).build();
             var client = BoxConnectionInterface.client(runContextFactory.of(), task)
@@ -137,16 +137,18 @@ class BoxConnectionTest {
     }
 
     @Test
+    @Timeout(60)
     void blankProxyPasswordSendsNoCredentials() throws Exception {
-        var proxy = ProxyConfiguration.builder()
-            .type(Property.ofValue(Proxy.Type.HTTP))
-            .address(Property.ofValue("localhost"))
-            .port(Property.ofValue(3128))
-            .username(Property.ofValue("user"))
-            .password(Property.ofValue(""))
-            .build();
+        // the fake proxy would accept "user:" if it were sent
+        try (var proxyServer = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "")) {
+            var task = task().developerToken(Property.ofValue("token")).proxy(proxyServer.configuration("")).build();
+            var client = BoxConnectionInterface.client(runContextFactory.of(), task);
 
-        assertThat(BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).proxy(proxy).build()), notNullValue());
+            assertThrows(Exception.class, () -> client.getUsers().getUserMe());
+
+            assertThat(proxyServer.authenticatedRequests.isEmpty(), is(true));
+            assertThat(proxyServer.rejectedRequests.isEmpty(), is(false));
+        }
     }
 
     @Test
@@ -241,10 +243,17 @@ class BoxConnectionTest {
         final List<String> authenticatedRequests = new CopyOnWriteArrayList<>();
         final List<String> rejectedRequests = new CopyOnWriteArrayList<>();
         final AtomicInteger connections = new AtomicInteger();
+        private final boolean closeOnAccept;
         private final ServerSocket server;
         private final String expected;
 
         FakeProxy(InetAddress bindAddress, String username, String password) throws IOException {
+            this(bindAddress, username, password, false);
+        }
+
+        // closeOnAccept makes a plain socket fail a TLS handshake immediately instead of stalling until the read timeout
+        FakeProxy(InetAddress bindAddress, String username, String password, boolean closeOnAccept) throws IOException {
+            this.closeOnAccept = closeOnAccept;
             this.expected = "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8));
             this.server = new ServerSocket(0, 50, bindAddress);
             var acceptor = new Thread(this::acceptLoop, "fake-proxy");
@@ -275,6 +284,10 @@ class BoxConnectionTest {
                 try {
                     var socket = server.accept();
                     connections.incrementAndGet();
+                    if (closeOnAccept) {
+                        socket.close();
+                        continue;
+                    }
                     var handler = new Thread(() -> handle(socket), "fake-proxy-conn");
                     handler.setDaemon(true);
                     handler.start();
