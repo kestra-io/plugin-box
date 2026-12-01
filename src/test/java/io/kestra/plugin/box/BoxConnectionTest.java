@@ -1,7 +1,20 @@
 package io.kestra.plugin.box;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import org.junit.jupiter.api.Test;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
@@ -11,7 +24,11 @@ import jakarta.inject.Inject;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @KestraTest
@@ -53,5 +70,180 @@ class BoxConnectionTest {
     void noCredentials() {
         var e = assertThrows(IllegalArgumentException.class, () -> BoxConnectionInterface.client(runContextFactory.of(), task().build()));
         assertThat(e.getMessage(), containsString("No Box credentials"));
+    }
+
+    @Test
+    void noProxy() throws Exception {
+        var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).build());
+
+        assertThat(client.getNetworkSession().getProxyConfig(), nullValue());
+    }
+
+    @Test
+    void emptyAddressMeansNoProxy() throws Exception {
+        var proxy = ProxyConfiguration.builder().type(Property.ofValue(Proxy.Type.HTTP)).build();
+        var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).proxy(proxy).build());
+
+        assertThat(client.getNetworkSession().getProxyConfig(), nullValue());
+    }
+
+    @Test
+    void httpProxyIsApplied() throws Exception {
+        var proxy = ProxyConfiguration.builder()
+            .type(Property.ofValue(Proxy.Type.HTTP))
+            .address(Property.ofValue("::1"))
+            .port(Property.ofValue(3128))
+            .username(Property.ofValue("user"))
+            .password(Property.ofValue("pass"))
+            .build();
+        var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).proxy(proxy).build());
+
+        var config = client.getNetworkSession().getProxyConfig();
+        assertThat(config.getUrl(), is("http://[::1]:3128"));
+        assertThat(config.getUsername(), is("user"));
+        assertThat(config.getPassword(), is("pass"));
+    }
+
+    @Test
+    void socksProxyRejected() {
+        var proxy = ProxyConfiguration.builder()
+            .type(Property.ofValue(Proxy.Type.SOCKS))
+            .address(Property.ofValue("localhost"))
+            .port(Property.ofValue(1080))
+            .build();
+        var task = task().developerToken(Property.ofValue("token")).proxy(proxy).build();
+
+        var e = assertThrows(IllegalArgumentException.class, () -> BoxConnectionInterface.client(runContextFactory.of(), task));
+        assertThat(e.getMessage(), containsString("proxy.type to HTTP"));
+    }
+
+    @Test
+    void directTypeWithAddressRejected() {
+        var proxy = ProxyConfiguration.builder()
+            .address(Property.ofValue("localhost"))
+            .port(Property.ofValue(3128))
+            .build();
+        var task = task().developerToken(Property.ofValue("token")).proxy(proxy).build();
+
+        var e = assertThrows(IllegalArgumentException.class, () -> BoxConnectionInterface.client(runContextFactory.of(), task));
+        assertThat(e.getMessage(), containsString("proxy.type to HTTP"));
+    }
+
+    @Test
+    void missingPortRejected() {
+        var proxy = ProxyConfiguration.builder()
+            .type(Property.ofValue(Proxy.Type.HTTP))
+            .address(Property.ofValue("localhost"))
+            .build();
+        var task = task().developerToken(Property.ofValue("token")).proxy(proxy).build();
+
+        var e = assertThrows(IllegalArgumentException.class, () -> BoxConnectionInterface.client(runContextFactory.of(), task));
+        assertThat(e.getMessage(), containsString("proxy.port"));
+    }
+
+    @Test
+    void developerTokenGoesThroughAuthenticatedProxy() throws Exception {
+        try (var proxyServer = new FakeProxy("user", "pass")) {
+            var task = task().developerToken(Property.ofValue("token")).proxy(proxyServer.configuration()).build();
+            var client = BoxConnectionInterface.client(runContextFactory.of(), task);
+
+            assertThrows(Exception.class, () -> client.getUsers().getUserMe());
+
+            assertThat(proxyServer.authenticatedRequests, hasItem(startsWith("CONNECT api.box.com:443")));
+        }
+    }
+
+    @Test
+    void clientCredentialsTokenCallGoesThroughAuthenticatedProxy() throws Exception {
+        try (var proxyServer = new FakeProxy("user", "pass")) {
+            var task = task()
+                .clientId(Property.ofValue("id"))
+                .clientSecret(Property.ofValue("secret"))
+                .enterpriseId(Property.ofValue("1234"))
+                .proxy(proxyServer.configuration())
+                .build();
+            var client = BoxConnectionInterface.client(runContextFactory.of(), task);
+
+            // the only call made is the token request, so the proxy seeing it proves the auth class uses the proxied session
+            assertThrows(Exception.class, () -> client.getUsers().getUserMe());
+
+            assertThat(proxyServer.authenticatedRequests, hasItem(startsWith("CONNECT api.box.com:443")));
+        }
+    }
+
+    // Answers 407 until it receives the expected Basic credentials, then records the request and answers 502 so no traffic leaves the JVM.
+    private static final class FakeProxy implements AutoCloseable {
+        final List<String> authenticatedRequests = new CopyOnWriteArrayList<>();
+        final List<String> rejectedRequests = new CopyOnWriteArrayList<>();
+        private final ServerSocket server;
+        private final String expected;
+
+        FakeProxy(String username, String password) throws IOException {
+            this.expected = "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8));
+            this.server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+            var acceptor = new Thread(this::acceptLoop, "fake-proxy");
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        ProxyConfiguration configuration() {
+            return ProxyConfiguration.builder()
+                .type(Property.ofValue(Proxy.Type.HTTP))
+                .address(Property.ofValue("127.0.0.1"))
+                .port(Property.ofValue(server.getLocalPort()))
+                .username(Property.ofValue("user"))
+                .password(Property.ofValue("pass"))
+                .build();
+        }
+
+        private void acceptLoop() {
+            while (!server.isClosed()) {
+                try {
+                    var socket = server.accept();
+                    var handler = new Thread(() -> handle(socket), "fake-proxy-conn");
+                    handler.setDaemon(true);
+                    handler.start();
+                } catch (IOException e) {
+                    return;
+                }
+            }
+        }
+
+        private void handle(Socket socket) {
+            try (socket) {
+                var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                var out = socket.getOutputStream();
+                String requestLine;
+                while ((requestLine = reader.readLine()) != null && !requestLine.isEmpty()) {
+                    String auth = null;
+                    String line;
+                    while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                        if (line.regionMatches(true, 0, "Proxy-Authorization:", 0, 20)) {
+                            auth = line.substring(20).trim();
+                        }
+                    }
+                    String response;
+                    if (expected.equals(auth)) {
+                        authenticatedRequests.add(requestLine);
+                        response = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else {
+                        rejectedRequests.add(requestLine);
+                        response = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\n\r\n";
+                    }
+                    out.write(response.getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    if (auth != null && expected.equals(auth)) {
+                        return;
+                    }
+                }
+            } catch (IOException ignored) {
+                // client closed the connection
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+        }
     }
 }

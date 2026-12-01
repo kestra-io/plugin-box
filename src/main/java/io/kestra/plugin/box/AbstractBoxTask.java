@@ -2,6 +2,7 @@ package io.kestra.plugin.box;
 
 import com.box.sdkgen.client.BoxClient;
 import com.google.common.annotations.VisibleForTesting;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
@@ -51,6 +52,12 @@ public abstract class AbstractBoxTask extends Task implements BoxConnectionInter
         Contents of the JSON config file downloaded from the Box developer console. Used when no developer token is set and no client credentials are set.""")
     @PluginProperty(group = "connection", secret = true)
     private Property<String> jwtConfig;
+
+    @ToString.Exclude
+    @Schema(title = "HTTP proxy", description = """
+        Route all Box calls, including the OAuth token calls, through an HTTP proxy. Only HTTP proxies are supported and `type: HTTP` is required, as the default `DIRECT` type is rejected when an address is set. Basic proxy authentication is sent when both `username` and `password` are set.""")
+    @PluginProperty(group = "connection")
+    private ProxyConfiguration proxy;
 
     @VisibleForTesting
     protected BoxClient client(RunContext runContext) throws Exception {

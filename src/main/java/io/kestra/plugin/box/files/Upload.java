@@ -63,6 +63,35 @@ import lombok.experimental.SuperBuilder;
                     folderId: "0"
                     name: report.csv
                 """
+        ),
+        @Example(
+            title = "Upload a file to Box through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: box_upload_via_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: generate
+                    type: io.kestra.plugin.core.storage.LocalFiles
+                    outputs:
+                      - report.csv
+
+                  - id: upload
+                    type: io.kestra.plugin.box.files.Upload
+                    clientId: "{{ secret('BOX_CLIENT_ID') }}"
+                    clientSecret: "{{ secret('BOX_CLIENT_SECRET') }}"
+                    enterpriseId: "{{ secret('BOX_ENTERPRISE_ID') }}"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: kestra
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                    from: "{{ outputs.generate.outputFiles['report.csv'] }}"
+                    folderId: "0"
+                    name: report.csv
+                """
         )
     }
 )

@@ -6,7 +6,12 @@ import com.box.sdkgen.box.developertokenauth.BoxDeveloperTokenAuth;
 import com.box.sdkgen.box.jwtauth.BoxJWTAuth;
 import com.box.sdkgen.box.jwtauth.JWTConfig;
 import com.box.sdkgen.client.BoxClient;
+import com.box.sdkgen.networking.proxyconfig.ProxyConfig;
 
+import java.net.Proxy;
+import java.util.Optional;
+
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -27,7 +32,46 @@ public interface BoxConnectionInterface {
 
     Property<String> getJwtConfig();
 
+    ProxyConfiguration getProxy();
+
     static BoxClient client(RunContext runContext, BoxConnectionInterface connection) throws Exception {
+        var client = authenticatedClient(runContext, connection);
+        var rProxy = toBoxProxy(runContext, connection.getProxy());
+        return rProxy.isPresent() ? client.withProxy(rProxy.get()) : client;
+    }
+
+    private static Optional<ProxyConfig> toBoxProxy(RunContext runContext, ProxyConfiguration proxy) throws Exception {
+        if (proxy == null) {
+            return Optional.empty();
+        }
+
+        var rAddress = runContext.render(proxy.getAddress()).as(String.class).filter(a -> !a.isBlank());
+        if (rAddress.isEmpty()) {
+            return Optional.empty();
+        }
+
+        var rType = runContext.render(proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
+        if (rType != Proxy.Type.HTTP) {
+            throw new IllegalArgumentException(
+                "Box SDK only supports HTTP proxies: set proxy.type to HTTP (got " + rType + ")"
+            );
+        }
+
+        var rPort = runContext.render(proxy.getPort()).as(Integer.class)
+            .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
+
+        var rHost = rAddress.get().contains(":") && !rAddress.get().startsWith("[") ? "[" + rAddress.get() + "]" : rAddress.get();
+        var builder = new ProxyConfig.Builder("http://" + rHost + ":" + rPort);
+
+        var rUsername = runContext.render(proxy.getUsername()).as(String.class);
+        var rPassword = runContext.render(proxy.getPassword()).as(String.class);
+        if (rUsername.isPresent() && rPassword.isPresent()) {
+            builder.username(rUsername.get()).password(rPassword.get());
+        }
+        return Optional.of(builder.build());
+    }
+
+    private static BoxClient authenticatedClient(RunContext runContext, BoxConnectionInterface connection) throws Exception {
         var rDeveloperToken = runContext.render(connection.getDeveloperToken()).as(String.class);
         if (rDeveloperToken.isPresent()) {
             return new BoxClient(new BoxDeveloperTokenAuth(rDeveloperToken.get()));
