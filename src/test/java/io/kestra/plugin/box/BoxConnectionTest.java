@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import com.box.sdkgen.networking.boxnetworkclient.BoxNetworkClient;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
@@ -26,6 +29,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
@@ -76,6 +80,7 @@ class BoxConnectionTest {
     void noProxy() throws Exception {
         var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).build());
 
+        assertThat(client.getNetworkSession().getNetworkClient() instanceof BoxNetworkClient, is(true));
         assertThat(client.getNetworkSession().getProxyConfig(), nullValue());
     }
 
@@ -84,7 +89,7 @@ class BoxConnectionTest {
         var proxy = ProxyConfiguration.builder().type(Property.ofValue(Proxy.Type.HTTP)).build();
         var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).proxy(proxy).build());
 
-        assertThat(client.getNetworkSession().getProxyConfig(), nullValue());
+        assertThat(client.getNetworkSession().getNetworkClient() instanceof BoxNetworkClient, is(true));
     }
 
     @Test
@@ -98,10 +103,7 @@ class BoxConnectionTest {
             .build();
         var client = BoxConnectionInterface.client(runContextFactory.of(), task().developerToken(Property.ofValue("token")).proxy(proxy).build());
 
-        var config = client.getNetworkSession().getProxyConfig();
-        assertThat(config.getUrl(), is("http://[::1]:3128"));
-        assertThat(config.getUsername(), is("user"));
-        assertThat(config.getPassword(), is("pass"));
+        assertThat(client.getNetworkSession().getNetworkClient() instanceof BoxNetworkClient, is(true));
     }
 
     @Test
@@ -171,6 +173,26 @@ class BoxConnectionTest {
         }
     }
 
+    @Test
+    @Timeout(60)
+    void wrongProxyCredentialsFailInsteadOfLooping() throws Exception {
+        try (var proxyServer = new FakeProxy("user", "pass")) {
+            var task = task().developerToken(Property.ofValue("token")).proxy(proxyServer.configuration("hunter2")).build();
+            var client = BoxConnectionInterface.client(runContextFactory.of(), task);
+
+            var e = assertThrows(Exception.class, () -> client.getUsers().getUserMe());
+
+            var message = new StringBuilder();
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                message.append(t.getMessage()).append('\n');
+            }
+            assertThat(message.toString(), containsString("Proxy authentication failed (407)"));
+            assertThat(message.toString(), not(containsString("hunter2")));
+            assertThat(proxyServer.authenticatedRequests.isEmpty(), is(true));
+            assertThat(proxyServer.rejectedRequests.size() <= 10, is(true));
+        }
+    }
+
     // Answers 407 until it receives the expected Basic credentials, then records the request and answers 502 so no traffic leaves the JVM.
     private static final class FakeProxy implements AutoCloseable {
         final List<String> authenticatedRequests = new CopyOnWriteArrayList<>();
@@ -187,12 +209,16 @@ class BoxConnectionTest {
         }
 
         ProxyConfiguration configuration() {
+            return configuration("pass");
+        }
+
+        ProxyConfiguration configuration(String password) {
             return ProxyConfiguration.builder()
                 .type(Property.ofValue(Proxy.Type.HTTP))
                 .address(Property.ofValue("127.0.0.1"))
                 .port(Property.ofValue(server.getLocalPort()))
                 .username(Property.ofValue("user"))
-                .password(Property.ofValue("pass"))
+                .password(Property.ofValue(password))
                 .build();
         }
 

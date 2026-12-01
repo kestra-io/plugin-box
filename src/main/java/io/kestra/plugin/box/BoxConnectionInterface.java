@@ -6,10 +6,16 @@ import com.box.sdkgen.box.developertokenauth.BoxDeveloperTokenAuth;
 import com.box.sdkgen.box.jwtauth.BoxJWTAuth;
 import com.box.sdkgen.box.jwtauth.JWTConfig;
 import com.box.sdkgen.client.BoxClient;
-import com.box.sdkgen.networking.proxyconfig.ProxyConfig;
+import com.box.sdkgen.networking.auth.Authentication;
+import com.box.sdkgen.networking.boxnetworkclient.BoxNetworkClient;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.util.Optional;
+
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
@@ -35,12 +41,49 @@ public interface BoxConnectionInterface {
     ProxyConfiguration getProxy();
 
     static BoxClient client(RunContext runContext, BoxConnectionInterface connection) throws Exception {
-        var client = authenticatedClient(runContext, connection);
-        var rProxy = toBoxProxy(runContext, connection.getProxy());
-        return rProxy.isPresent() ? client.withProxy(rProxy.get()) : client;
+        var auth = authentication(runContext, connection);
+        var client = new BoxClient(auth);
+        var rProxy = renderProxy(runContext, connection.getProxy());
+        if (rProxy.isEmpty()) {
+            return client;
+        }
+
+        // BoxClient.withProxy retries a 407 forever on bad credentials, so the OkHttp client is built here instead
+        var session = client.getNetworkSession().withNetworkClient(new BoxNetworkClient(httpClient(rProxy.get())));
+        return new BoxClient.Builder(auth).networkSession(session).build();
     }
 
-    private static Optional<ProxyConfig> toBoxProxy(RunContext runContext, ProxyConfiguration proxy) throws Exception {
+    record ProxySettings(String host, int port, String username, String password) {
+    }
+
+    private static OkHttpClient httpClient(ProxySettings proxy) {
+        var builder = new BoxNetworkClient().getHttpClient().newBuilder()
+            .proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())))
+            .addInterceptor(chain -> {
+                try {
+                    return chain.proceed(chain.request());
+                } catch (IOException e) {
+                    if (e.getMessage() != null && e.getMessage().contains("authenticate with proxy")) {
+                        throw new IOException(
+                            "Proxy authentication failed (407) for proxy " + proxy.host() + ":" + proxy.port()
+                                + ": check proxy.username / proxy.password", e
+                        );
+                    }
+                    throw e;
+                }
+            });
+
+        if (proxy.username() != null && proxy.password() != null) {
+            var credentials = Credentials.basic(proxy.username(), proxy.password());
+            // give up after one attempt, otherwise OkHttp resends the same wrong credentials without end
+            builder.proxyAuthenticator((route, response) -> response.request().header("Proxy-Authorization") != null
+                ? null
+                : response.request().newBuilder().header("Proxy-Authorization", credentials).build());
+        }
+        return builder.build();
+    }
+
+    private static Optional<ProxySettings> renderProxy(RunContext runContext, ProxyConfiguration proxy) throws Exception {
         if (proxy == null) {
             return Optional.empty();
         }
@@ -60,21 +103,21 @@ public interface BoxConnectionInterface {
         var rPort = runContext.render(proxy.getPort()).as(Integer.class)
             .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
 
-        var rHost = rAddress.get().contains(":") && !rAddress.get().startsWith("[") ? "[" + rAddress.get() + "]" : rAddress.get();
-        var builder = new ProxyConfig.Builder("http://" + rHost + ":" + rPort);
-
-        var rUsername = runContext.render(proxy.getUsername()).as(String.class);
+        var rUsername = runContext.render(proxy.getUsername()).as(String.class).filter(u -> !u.isBlank());
         var rPassword = runContext.render(proxy.getPassword()).as(String.class);
-        if (rUsername.isPresent() && rPassword.isPresent()) {
-            builder.username(rUsername.get()).password(rPassword.get());
-        }
-        return Optional.of(builder.build());
+        var withAuth = rUsername.isPresent() && rPassword.isPresent();
+        return Optional.of(new ProxySettings(
+            rAddress.get(),
+            rPort,
+            withAuth ? rUsername.get() : null,
+            withAuth ? rPassword.get() : null
+        ));
     }
 
-    private static BoxClient authenticatedClient(RunContext runContext, BoxConnectionInterface connection) throws Exception {
+    private static Authentication authentication(RunContext runContext, BoxConnectionInterface connection) throws Exception {
         var rDeveloperToken = runContext.render(connection.getDeveloperToken()).as(String.class);
         if (rDeveloperToken.isPresent()) {
-            return new BoxClient(new BoxDeveloperTokenAuth(rDeveloperToken.get()));
+            return new BoxDeveloperTokenAuth(rDeveloperToken.get());
         }
 
         var rEnterpriseId = runContext.render(connection.getEnterpriseId()).as(String.class);
@@ -89,7 +132,7 @@ public interface BoxConnectionInterface {
             } else if (rEnterpriseId.isPresent()) {
                 jwt = jwt.withEnterpriseSubject(rEnterpriseId.get());
             }
-            return new BoxClient(jwt);
+            return jwt;
         }
 
         var rClientId = runContext.render(connection.getClientId()).as(String.class);
@@ -103,7 +146,7 @@ public interface BoxConnectionInterface {
             } else {
                 throw new IllegalArgumentException("Client credentials need either 'enterpriseId' or 'userId'");
             }
-            return new BoxClient(ccg);
+            return ccg;
         }
 
         throw new IllegalArgumentException(
