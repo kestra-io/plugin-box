@@ -51,6 +51,10 @@ import lombok.experimental.SuperBuilder;
                 tasks:
                   - id: generate
                     type: io.kestra.plugin.core.storage.LocalFiles
+                    inputs:
+                      report.csv: |
+                        id,name
+                        1,example
                     outputs:
                       - report.csv
 
@@ -59,7 +63,7 @@ import lombok.experimental.SuperBuilder;
                     clientId: "{{ secret('BOX_CLIENT_ID') }}"
                     clientSecret: "{{ secret('BOX_CLIENT_SECRET') }}"
                     enterpriseId: "{{ secret('BOX_ENTERPRISE_ID') }}"
-                    from: "{{ outputs.generate.outputFiles['report.csv'] }}"
+                    from: "{{ outputs.generate.uris['report.csv'] }}"
                     folderId: "0"
                     name: report.csv
                 """
@@ -74,6 +78,10 @@ import lombok.experimental.SuperBuilder;
                 tasks:
                   - id: generate
                     type: io.kestra.plugin.core.storage.LocalFiles
+                    inputs:
+                      report.csv: |
+                        id,name
+                        1,example
                     outputs:
                       - report.csv
 
@@ -88,7 +96,7 @@ import lombok.experimental.SuperBuilder;
                       port: 3128
                       username: kestra
                       password: "{{ secret('PROXY_PASSWORD') }}"
-                    from: "{{ outputs.generate.outputFiles['report.csv'] }}"
+                    from: "{{ outputs.generate.uris['report.csv'] }}"
                     folderId: "0"
                     name: report.csv
                 """
