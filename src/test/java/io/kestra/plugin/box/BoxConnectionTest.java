@@ -189,6 +189,7 @@ class BoxConnectionTest {
     }
 
     @Test
+    @Timeout(60)
     void developerTokenGoesThroughAuthenticatedProxy() throws Exception {
         try (var proxyServer = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass")) {
             var task = task().developerToken(Property.ofValue("token")).proxy(proxyServer.configuration()).build();
@@ -201,6 +202,7 @@ class BoxConnectionTest {
     }
 
     @Test
+    @Timeout(60)
     void clientCredentialsTokenCallGoesThroughAuthenticatedProxy() throws Exception {
         try (var proxyServer = new FakeProxy(InetAddress.getLoopbackAddress(), "user", "pass")) {
             var task = task()

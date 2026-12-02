@@ -49,8 +49,7 @@ public interface BoxConnectionInterface {
             return client;
         }
 
-        // BoxClient.withProxy retries a 407 forever on bad credentials, so the OkHttp client is built here instead.
-        // Once https://github.com/box/box-java-sdk/issues/2126 is fixed, go back to BoxClient.withProxy and drop the okhttp compileOnly dependency.
+        // BoxClient.withProxy loops on a 407 (https://github.com/box/box-java-sdk/issues/2126): build the OkHttp client here, revert once fixed.
         var defaultSession = client.getNetworkSession();
         var session = defaultSession.withNetworkClient(new BoxNetworkClient(httpClient(defaultSession, rProxy.get())));
         return new BoxClient.Builder(auth).networkSession(session).build();
@@ -65,29 +64,23 @@ public interface BoxConnectionInterface {
 
     private static OkHttpClient httpClient(NetworkSession session, ProxySettings proxy) {
         // built from the session's own OkHttp client, so it inherits exactly the direct client's timeouts
+        var credentials = proxy.username() != null && proxy.password() != null ? Credentials.basic(proxy.username(), proxy.password()) : null;
         var builder = ((BoxNetworkClient) session.getNetworkClient()).getHttpClient().newBuilder()
             .proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())))
-            .addInterceptor(chain -> {
-                try {
-                    return chain.proceed(chain.request());
-                } catch (IOException e) {
-                    if (e.getMessage() != null && e.getMessage().contains("authenticate with proxy")) {
-                        throw new IOException(
-                            "Proxy authentication failed (407) for proxy " + proxy.host() + ":" + proxy.port()
-                                + ": check proxy.username / proxy.password", e
-                        );
-                    }
-                    throw e;
+            // always installed so a 407 is never retried with the same credentials; OkHttp also calls it preemptively
+            // before the first request, which is why it only throws once its own Proxy-Authorization was already rejected
+            .proxyAuthenticator((route, response) -> {
+                if (credentials == null) {
+                    return null; // nothing to offer: OkHttp fails with its own "Failed to authenticate with proxy"
                 }
+                if (response.request().header("Proxy-Authorization") != null) {
+                    throw new IOException(
+                        "Proxy authentication failed (407) for proxy " + proxy.host() + ":" + proxy.port() + ": check proxy.username / proxy.password"
+                    );
+                }
+                return response.request().newBuilder().header("Proxy-Authorization", credentials).build();
             });
 
-        if (proxy.username() != null && proxy.password() != null) {
-            var credentials = Credentials.basic(proxy.username(), proxy.password());
-            // give up after one attempt, otherwise OkHttp resends the same wrong credentials without end
-            builder.proxyAuthenticator((route, response) -> response.request().header("Proxy-Authorization") != null
-                ? null
-                : response.request().newBuilder().header("Proxy-Authorization", credentials).build());
-        }
         return builder.build();
     }
 
