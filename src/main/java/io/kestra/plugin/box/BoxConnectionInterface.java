@@ -6,7 +6,19 @@ import com.box.sdkgen.box.developertokenauth.BoxDeveloperTokenAuth;
 import com.box.sdkgen.box.jwtauth.BoxJWTAuth;
 import com.box.sdkgen.box.jwtauth.JWTConfig;
 import com.box.sdkgen.client.BoxClient;
+import com.box.sdkgen.networking.auth.Authentication;
+import com.box.sdkgen.networking.boxnetworkclient.BoxNetworkClient;
+import com.box.sdkgen.networking.network.NetworkSession;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.util.Optional;
+
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
+
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -27,10 +39,86 @@ public interface BoxConnectionInterface {
 
     Property<String> getJwtConfig();
 
+    ProxyConfiguration getProxy();
+
     static BoxClient client(RunContext runContext, BoxConnectionInterface connection) throws Exception {
+        var auth = authentication(runContext, connection);
+        var client = new BoxClient(auth);
+        var rProxy = renderProxy(runContext, connection.getProxy());
+        if (rProxy.isEmpty()) {
+            return client;
+        }
+
+        // BoxClient.withProxy loops on a 407 (https://github.com/box/box-java-sdk/issues/2126): build the OkHttp client here, revert once fixed.
+        var defaultSession = client.getNetworkSession();
+        var session = defaultSession.withNetworkClient(new BoxNetworkClient(httpClient(defaultSession, rProxy.get())));
+        return new BoxClient.Builder(auth).networkSession(session).build();
+    }
+
+    record ProxySettings(String host, int port, String username, String password) {
+        @Override
+        public String toString() {
+            return "ProxySettings[host=" + host + ", port=" + port + ", username=" + username + ", password=" + (password == null ? null : "****") + "]";
+        }
+    }
+
+    private static OkHttpClient httpClient(NetworkSession session, ProxySettings proxy) {
+        // built from the session's own OkHttp client, so it inherits exactly the direct client's timeouts
+        var credentials = proxy.username() != null && proxy.password() != null ? Credentials.basic(proxy.username(), proxy.password()) : null;
+        var builder = ((BoxNetworkClient) session.getNetworkClient()).getHttpClient().newBuilder()
+            .proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())))
+            // always installed so a 407 is never retried with the same credentials; OkHttp also calls it preemptively
+            // before the first request, which is why it only throws once its own Proxy-Authorization was already rejected
+            .proxyAuthenticator((route, response) -> {
+                if (credentials == null) {
+                    return null; // nothing to offer: OkHttp fails with its own "Failed to authenticate with proxy"
+                }
+                if (response.request().header("Proxy-Authorization") != null) {
+                    throw new IOException(
+                        "Proxy authentication failed (407) for proxy " + proxy.host() + ":" + proxy.port() + ": check proxy.username / proxy.password"
+                    );
+                }
+                return response.request().newBuilder().header("Proxy-Authorization", credentials).build();
+            });
+
+        return builder.build();
+    }
+
+    private static Optional<ProxySettings> renderProxy(RunContext runContext, ProxyConfiguration proxy) throws Exception {
+        if (proxy == null) {
+            return Optional.empty();
+        }
+
+        var rAddress = runContext.render(proxy.getAddress()).as(String.class).filter(a -> !a.isBlank());
+        if (rAddress.isEmpty()) {
+            return Optional.empty();
+        }
+
+        var rType = runContext.render(proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
+        if (rType != Proxy.Type.HTTP) {
+            throw new IllegalArgumentException(
+                "Box SDK only supports HTTP proxies: set proxy.type to HTTP (got " + rType + ")"
+            );
+        }
+
+        var rPort = runContext.render(proxy.getPort()).as(Integer.class)
+            .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
+
+        var rUsername = runContext.render(proxy.getUsername()).as(String.class).filter(u -> !u.isBlank());
+        var rPassword = runContext.render(proxy.getPassword()).as(String.class).filter(p -> !p.isBlank());
+        var withAuth = rUsername.isPresent() && rPassword.isPresent();
+        return Optional.of(new ProxySettings(
+            rAddress.get(),
+            rPort,
+            withAuth ? rUsername.get() : null,
+            withAuth ? rPassword.get() : null
+        ));
+    }
+
+    private static Authentication authentication(RunContext runContext, BoxConnectionInterface connection) throws Exception {
         var rDeveloperToken = runContext.render(connection.getDeveloperToken()).as(String.class);
         if (rDeveloperToken.isPresent()) {
-            return new BoxClient(new BoxDeveloperTokenAuth(rDeveloperToken.get()));
+            return new BoxDeveloperTokenAuth(rDeveloperToken.get());
         }
 
         var rEnterpriseId = runContext.render(connection.getEnterpriseId()).as(String.class);
@@ -45,7 +133,7 @@ public interface BoxConnectionInterface {
             } else if (rEnterpriseId.isPresent()) {
                 jwt = jwt.withEnterpriseSubject(rEnterpriseId.get());
             }
-            return new BoxClient(jwt);
+            return jwt;
         }
 
         var rClientId = runContext.render(connection.getClientId()).as(String.class);
@@ -59,7 +147,7 @@ public interface BoxConnectionInterface {
             } else {
                 throw new IllegalArgumentException("Client credentials need either 'enterpriseId' or 'userId'");
             }
-            return new BoxClient(ccg);
+            return ccg;
         }
 
         throw new IllegalArgumentException(

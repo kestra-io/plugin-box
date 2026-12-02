@@ -19,6 +19,10 @@ Every task and the trigger accept the same connection properties. Store all cred
 
 To use client credentials, create a *Custom App* with *Server Authentication (Client Credentials Grant)* in the Box developer console, then have a Box admin authorize the app in the Admin Console. Without that authorization Box answers `unauthorized_client` even if the credentials are correct.
 
+## Proxy
+
+Set `proxy` on any task or the trigger to reach Box through an HTTP proxy, including the OAuth token calls. Only HTTP proxies are supported and `type: HTTP` is required, as the default `DIRECT` is rejected when an `address` is set. `port` is required, and Basic authentication is sent when both `username` and `password` are set, e.g. `password: "{{ secret('PROXY_PASSWORD') }}"`.
+
 ## Example
 
 ```yaml
@@ -26,12 +30,19 @@ id: box_upload_report
 namespace: company.team
 
 tasks:
+  - id: generate
+    type: io.kestra.plugin.core.storage.Write
+    extension: .csv
+    content: |
+      id,name
+      1,example
+
   - id: upload
     type: io.kestra.plugin.box.files.Upload
     clientId: "{{ secret('BOX_CLIENT_ID') }}"
     clientSecret: "{{ secret('BOX_CLIENT_SECRET') }}"
     enterpriseId: "{{ secret('BOX_ENTERPRISE_ID') }}"
-    from: "{{ outputs.generate.outputFiles['report.csv'] }}"
+    from: "{{ outputs.generate.uri }}"
     folderId: "0"
     name: report.csv
 ```
