@@ -1,0 +1,90 @@
+package io.kestra.plugin.box.files;
+
+import org.junit.jupiter.api.Test;
+
+import com.box.sdkgen.client.BoxClient;
+import com.box.sdkgen.managers.files.CopyFileRequestBody;
+import com.box.sdkgen.managers.files.FilesManager;
+import com.box.sdkgen.schemas.filefull.FileFull;
+
+import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.runners.RunContextFactory;
+
+import jakarta.inject.Inject;
+import lombok.NoArgsConstructor;
+import lombok.experimental.SuperBuilder;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.is;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@KestraTest
+public class CopyTest {
+    @Inject
+    private RunContextFactory runContextFactory;
+
+    @SuperBuilder
+    @NoArgsConstructor
+    public static class FakeCopy extends Copy {
+        private BoxClient fakeClient;
+
+        @Override
+        protected BoxClient client(RunContext runContext) {
+            return fakeClient;
+        }
+    }
+
+    @Test
+    void runCopiesWithANewName() throws Exception {
+        FileFull file = mock(FileFull.class);
+        when(file.getId()).thenReturn("43");
+        when(file.getName()).thenReturn("report-copy.csv");
+
+        FilesManager files = mock(FilesManager.class);
+        when(files.copyFile(eq("42"), any(CopyFileRequestBody.class))).thenReturn(file);
+        BoxClient client = mock(BoxClient.class);
+        when(client.getFiles()).thenReturn(files);
+
+        Copy.Output output = FakeCopy.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .destinationFolderId(Property.ofValue("shared-folder"))
+            .newName(Property.ofValue("report-copy.csv"))
+            .build()
+            .run(runContextFactory.of());
+
+        assertThat(output.getFile().getId(), is("43"));
+        assertThat(output.getFile().getName(), is("report-copy.csv"));
+        verify(files).copyFile(eq("42"), argThat((CopyFileRequestBody body) ->
+            "shared-folder".equals(body.getParent().getId()) &&
+                "report-copy.csv".equals(body.getName())));
+    }
+
+    @Test
+    void runCanLetBoxChooseTheName() throws Exception {
+        FileFull file = mock(FileFull.class);
+        when(file.getId()).thenReturn("43");
+
+        FilesManager files = mock(FilesManager.class);
+        when(files.copyFile(eq("42"), any(CopyFileRequestBody.class))).thenReturn(file);
+        BoxClient client = mock(BoxClient.class);
+        when(client.getFiles()).thenReturn(files);
+
+        FakeCopy.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .destinationFolderId(Property.ofValue("shared-folder"))
+            .build()
+            .run(runContextFactory.of());
+
+        verify(files).copyFile(eq("42"), argThat((CopyFileRequestBody body) ->
+            "shared-folder".equals(body.getParent().getId()) && body.getName() == null));
+    }
+}

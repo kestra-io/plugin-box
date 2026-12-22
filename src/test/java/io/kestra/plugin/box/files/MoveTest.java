@@ -1,0 +1,90 @@
+package io.kestra.plugin.box.files;
+
+import org.junit.jupiter.api.Test;
+
+import com.box.sdkgen.client.BoxClient;
+import com.box.sdkgen.managers.files.FilesManager;
+import com.box.sdkgen.managers.files.UpdateFileByIdRequestBody;
+import com.box.sdkgen.schemas.filefull.FileFull;
+
+import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.runners.RunContextFactory;
+
+import jakarta.inject.Inject;
+import lombok.NoArgsConstructor;
+import lombok.experimental.SuperBuilder;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.is;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@KestraTest
+public class MoveTest {
+    @Inject
+    private RunContextFactory runContextFactory;
+
+    @SuperBuilder
+    @NoArgsConstructor
+    public static class FakeMove extends Move {
+        private BoxClient fakeClient;
+
+        @Override
+        protected BoxClient client(RunContext runContext) {
+            return fakeClient;
+        }
+    }
+
+    @Test
+    void runMovesAndRenames() throws Exception {
+        FileFull file = mock(FileFull.class);
+        when(file.getId()).thenReturn("42");
+        when(file.getName()).thenReturn("archived.csv");
+
+        FilesManager files = mock(FilesManager.class);
+        when(files.updateFileById(eq("42"), any(UpdateFileByIdRequestBody.class))).thenReturn(file);
+        BoxClient client = mock(BoxClient.class);
+        when(client.getFiles()).thenReturn(files);
+
+        Move.Output output = FakeMove.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .destinationFolderId(Property.ofValue("archive-folder"))
+            .newName(Property.ofValue("archived.csv"))
+            .build()
+            .run(runContextFactory.of());
+
+        assertThat(output.getFile().getId(), is("42"));
+        assertThat(output.getFile().getName(), is("archived.csv"));
+        verify(files).updateFileById(eq("42"), argThat((UpdateFileByIdRequestBody body) ->
+            "archive-folder".equals(body.getParent().getId()) &&
+                "archived.csv".equals(body.getName())));
+    }
+
+    @Test
+    void runCanKeepTheCurrentName() throws Exception {
+        FileFull file = mock(FileFull.class);
+        when(file.getId()).thenReturn("42");
+
+        FilesManager files = mock(FilesManager.class);
+        when(files.updateFileById(eq("42"), any(UpdateFileByIdRequestBody.class))).thenReturn(file);
+        BoxClient client = mock(BoxClient.class);
+        when(client.getFiles()).thenReturn(files);
+
+        FakeMove.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .destinationFolderId(Property.ofValue("archive-folder"))
+            .build()
+            .run(runContextFactory.of());
+
+        verify(files).updateFileById(eq("42"), argThat((UpdateFileByIdRequestBody body) ->
+            "archive-folder".equals(body.getParent().getId()) && body.getName() == null));
+    }
+}
