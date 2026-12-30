@@ -27,7 +27,8 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Copy a Box file",
-    description = "Copies a file to another Box folder. The copy receives a new file ID. Optionally renames it."
+    description = """
+        Copies a file to another Box folder. The copy receives a new file ID. Optionally renames it."""
 )
 @Plugin(
     examples = {
@@ -57,17 +58,20 @@ import lombok.experimental.SuperBuilder;
 )
 public class Copy extends AbstractBoxTask implements RunnableTask<Copy.Output> {
 
-    @Schema(title = "File ID", description = "ID of the Box file to copy.")
+    @Schema(title = "File ID", description = """
+        ID of the Box file to copy.""")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> fileId;
 
-    @Schema(title = "Destination folder ID", description = "ID of the destination folder. Use `0` for the root folder.")
+    @Schema(title = "Destination folder ID", description = """
+        ID of the destination folder. Use `0` for the root folder.""")
     @NotNull
     @PluginProperty(group = "destination")
     private Property<String> destinationFolderId;
 
-    @Schema(title = "New name", description = "Optional name for the copied file. Leave unset to let Box choose the name.")
+    @Schema(title = "New name", description = """
+        Optional name for the copied file. Leave unset to keep the source name: Box adds a suffix such as ` (1)` if that name is already taken in the destination folder.""")
     @PluginProperty(group = "destination")
     private Property<String> newName;
 
@@ -94,7 +98,8 @@ public class Copy extends AbstractBoxTask implements RunnableTask<Copy.Output> {
     @SuperBuilder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "File metadata", description = "Metadata of the copied file.")
+        @Schema(title = "File metadata", description = """
+            Metadata of the copied file.""")
         private final BoxItem file;
     }
 }

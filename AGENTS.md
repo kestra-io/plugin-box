@@ -3,7 +3,7 @@
 ## What
 
 - Provides plugin components under `io.kestra.plugin.box` to upload, download, search and manage files and folders in Box, and to trigger flows on new files.
-- Includes classes such as `Upload`, `Download`, `Get`, `Delete`, `Trigger`, `List`, `Create`, `Search`.
+- Includes classes such as `Upload`, `Download`, `Get`, `Delete`, `Move`, `Copy`, `Trigger`, `List`, `Create`, `Search`.
 
 ## Why
 
@@ -31,6 +31,8 @@ Infrastructure dependencies (Docker Compose services):
 - `io.kestra.plugin.box.files.Download`
 - `io.kestra.plugin.box.files.Get`
 - `io.kestra.plugin.box.files.Delete`
+- `io.kestra.plugin.box.files.Move`
+- `io.kestra.plugin.box.files.Copy`
 - `io.kestra.plugin.box.files.Trigger`
 - `io.kestra.plugin.box.folders.List`
 - `io.kestra.plugin.box.folders.Create`

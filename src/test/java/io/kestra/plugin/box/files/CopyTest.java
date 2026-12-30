@@ -18,11 +18,13 @@ import lombok.experimental.SuperBuilder;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @KestraTest
@@ -43,16 +45,16 @@ public class CopyTest {
 
     @Test
     void runCopiesWithANewName() throws Exception {
-        FileFull file = mock(FileFull.class);
+        var file = mock(FileFull.class);
         when(file.getId()).thenReturn("43");
         when(file.getName()).thenReturn("report-copy.csv");
 
-        FilesManager files = mock(FilesManager.class);
+        var files = mock(FilesManager.class);
         when(files.copyFile(eq("42"), any(CopyFileRequestBody.class))).thenReturn(file);
-        BoxClient client = mock(BoxClient.class);
+        var client = mock(BoxClient.class);
         when(client.getFiles()).thenReturn(files);
 
-        Copy.Output output = FakeCopy.builder()
+        var output = FakeCopy.builder()
             .fakeClient(client)
             .fileId(Property.ofValue("42"))
             .destinationFolderId(Property.ofValue("shared-folder"))
@@ -69,12 +71,12 @@ public class CopyTest {
 
     @Test
     void runCanLetBoxChooseTheName() throws Exception {
-        FileFull file = mock(FileFull.class);
+        var file = mock(FileFull.class);
         when(file.getId()).thenReturn("43");
 
-        FilesManager files = mock(FilesManager.class);
+        var files = mock(FilesManager.class);
         when(files.copyFile(eq("42"), any(CopyFileRequestBody.class))).thenReturn(file);
-        BoxClient client = mock(BoxClient.class);
+        var client = mock(BoxClient.class);
         when(client.getFiles()).thenReturn(files);
 
         FakeCopy.builder()
@@ -86,5 +88,19 @@ public class CopyTest {
 
         verify(files).copyFile(eq("42"), argThat((CopyFileRequestBody body) ->
             "shared-folder".equals(body.getParent().getId()) && body.getName() == null));
+    }
+
+    @Test
+    void runFailsWithoutDestinationFolderBeforeCallingBox() {
+        var client = mock(BoxClient.class);
+
+        var task = FakeCopy.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .build();
+
+        var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
+        assertThat(exception.getMessage(), is("'destinationFolderId' is required"));
+        verifyNoInteractions(client);
     }
 }

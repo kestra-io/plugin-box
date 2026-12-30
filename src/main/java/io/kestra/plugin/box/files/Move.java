@@ -27,7 +27,8 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Move a Box file",
-    description = "Moves a file to another Box folder without changing its file ID or version history. Optionally renames it."
+    description = """
+        Moves a file to another Box folder without changing its file ID or version history. Optionally renames it."""
 )
 @Plugin(
     examples = {
@@ -56,17 +57,20 @@ import lombok.experimental.SuperBuilder;
 )
 public class Move extends AbstractBoxTask implements RunnableTask<Move.Output> {
 
-    @Schema(title = "File ID", description = "ID of the Box file to move.")
+    @Schema(title = "File ID", description = """
+        ID of the Box file to move.""")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> fileId;
 
-    @Schema(title = "Destination folder ID", description = "ID of the destination folder. Use `0` for the root folder.")
+    @Schema(title = "Destination folder ID", description = """
+        ID of the destination folder. Use `0` for the root folder.""")
     @NotNull
     @PluginProperty(group = "destination")
     private Property<String> destinationFolderId;
 
-    @Schema(title = "New name", description = "Optional new name for the moved file. Leave unset to keep the current name.")
+    @Schema(title = "New name", description = """
+        Optional new name for the moved file. Leave unset to keep the current name.""")
     @PluginProperty(group = "destination")
     private Property<String> newName;
 
@@ -96,7 +100,8 @@ public class Move extends AbstractBoxTask implements RunnableTask<Move.Output> {
     @SuperBuilder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "File metadata", description = "Metadata of the moved file.")
+        @Schema(title = "File metadata", description = """
+            Metadata of the moved file.""")
         private final BoxItem file;
     }
 }
