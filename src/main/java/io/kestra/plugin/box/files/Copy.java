@@ -71,7 +71,7 @@ public class Copy extends AbstractBoxTask implements RunnableTask<Copy.Output> {
     private Property<String> destinationFolderId;
 
     @Schema(title = "New name", description = """
-        Optional name for the copied file. Leave unset to keep the source name: Box adds a suffix such as ` (1)` if that name is already taken in the destination folder.""")
+        Optional name for the copied file. Leave unset to keep the source name. If that name is already taken in the destination folder, Box renames the copy, for example `report.txt` becomes `report (1).txt`.""")
     @PluginProperty(group = "destination")
     private Property<String> newName;
 

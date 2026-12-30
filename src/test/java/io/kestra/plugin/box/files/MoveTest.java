@@ -1,5 +1,7 @@
 package io.kestra.plugin.box.files;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import com.box.sdkgen.client.BoxClient;
@@ -102,5 +104,23 @@ public class MoveTest {
         var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
         assertThat(exception.getMessage(), is("'destinationFolderId' is required"));
         verifyNoInteractions(client);
+    }
+
+    @Test
+    void runTreatsANewNameRenderedEmptyAsUnset() throws Exception {
+        var files = mock(FilesManager.class);
+        when(files.updateFileById(eq("42"), any(UpdateFileByIdRequestBody.class))).thenReturn(mock(FileFull.class));
+        var client = mock(BoxClient.class);
+        when(client.getFiles()).thenReturn(files);
+
+        FakeMove.builder()
+            .fakeClient(client)
+            .fileId(Property.ofValue("42"))
+            .destinationFolderId(Property.ofValue("archive-folder"))
+            .newName(Property.ofExpression("{{ name }}"))
+            .build()
+            .run(runContextFactory.of(Map.of("name", "")));
+
+        verify(files).updateFileById(eq("42"), argThat((UpdateFileByIdRequestBody body) -> body.getName() == null));
     }
 }
