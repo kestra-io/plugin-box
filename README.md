@@ -53,6 +53,8 @@ Plugin components under `io.kestra.plugin.box`:
 | `files.Download` | Download a Box file to Kestra internal storage and output its `uri` |
 | `files.Get` | Get a file's metadata |
 | `files.Delete` | Delete a file |
+| `files.Move` | Move a file to another folder, keeping its file ID and versions, and optionally rename it |
+| `files.Copy` | Copy a file to another folder as a new file, and optionally rename it |
 | `folders.List` | List a folder's items, with `fetchType` `FETCH_ONE`, `FETCH` or `STORE` |
 | `folders.Create` | Create a folder |
 | `search.Search` | Search content by query, file extension and owner |

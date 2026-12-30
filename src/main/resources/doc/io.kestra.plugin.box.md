@@ -3,6 +3,7 @@ Upload, download, search and manage files and folders in Box, and start flows wh
 ## What this plugin ships
 
 - `files.Upload`, `files.Download`, `files.Get` and `files.Delete` move and manage single files. Files above 50 MB are uploaded with Box chunked upload.
+- `files.Move` moves a file to another folder and keeps its file ID and version history. `files.Copy` copies it, and the copy gets a new file ID. Both can rename the file.
 - `folders.List` and `folders.Create` list a folder's items and create folders.
 - `search.Search` finds content by query, file extension and owner.
 - `files.Trigger` polls a folder and starts an execution for each new file.
